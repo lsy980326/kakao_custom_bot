@@ -58,14 +58,16 @@ class NaverExchangeRateRepository(ExchangeRateRepository):
         """통화 이름과 매칭 확인"""
         currency_name_upper = currency_name.upper()
         
+        # Currency Enum의 value를 키로 사용
         mapping = {
-            Currency.USD: ["USD"],
-            Currency.EUR: ["EUR", "유로"],
-            Currency.JPY: ["JPY", "엔"],
-            Currency.CNY: ["CNY", "위안"],
-            Currency.GBP: ["GBP", "파운드"]
+            Currency.USD.value: ["USD"],
+            Currency.EUR.value: ["EUR", "유로"],
+            Currency.JPY.value: ["JPY", "엔"],
+            Currency.CNY.value: ["CNY", "위안"],
+            Currency.GBP.value: ["GBP", "파운드"]
         }
         
-        keywords = mapping.get(currency, [])
+        # currency.value를 사용하여 매핑에서 찾기
+        keywords = mapping.get(currency.value, [])
         return any(keyword in currency_name_upper for keyword in keywords)
 

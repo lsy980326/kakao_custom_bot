@@ -37,8 +37,17 @@ class ExchangeRate:
     
     def format_for_display(self) -> str:
         """화면 표시용 포맷팅"""
-        currency_name = self.currency.get_display_name()
-        return f"1 {currency_name} = {self.rate:,.2f}원"
+        try:
+            if hasattr(self.currency, 'get_display_name'):
+                currency_name = self.currency.get_display_name()
+            elif hasattr(self.currency, 'value'):
+                currency_name = self.currency.value
+            else:
+                currency_name = str(self.currency)
+            return f"1 {currency_name} = {self.rate:,.2f}원"
+        except Exception as e:
+            # 안전한 폴백
+            return f"1 {self.currency} = {self.rate:,.2f}원"
     
     def __str__(self) -> str:
         return self.format_for_display()

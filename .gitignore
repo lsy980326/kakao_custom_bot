@@ -50,6 +50,11 @@ Thumbs.db
 # Logs
 *.log
 
+# Chat logs (personal conversation data)
+chat_logs/
+chat_logs/**/*.json
+chat_logs/**/index.json
+
 # Macro and temporary files
 temp/
 enhance_macro.py
