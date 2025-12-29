@@ -1,0 +1,1 @@
+%SystemRoot%\System32\tscon.exe %sessionname% /dest:console
