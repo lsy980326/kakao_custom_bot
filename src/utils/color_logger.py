@@ -13,37 +13,37 @@ class ColorLogger:
     @staticmethod
     def success(message):
         """성공 메시지 (초록색)"""
-        print(f"{Fore.GREEN}✓ {message}{Style.RESET_ALL}")
+        print(f"{Fore.GREEN}[성공] {message}{Style.RESET_ALL}")
     
     @staticmethod
     def info(message):
         """정보 메시지 (파란색)"""
-        print(f"{Fore.CYAN}ℹ {message}{Style.RESET_ALL}")
+        print(f"{Fore.CYAN}[정보] {message}{Style.RESET_ALL}")
     
     @staticmethod
     def warning(message):
         """경고 메시지 (노란색)"""
-        print(f"{Fore.YELLOW}⚠ {message}{Style.RESET_ALL}")
+        print(f"{Fore.YELLOW}[경고] {message}{Style.RESET_ALL}")
     
     @staticmethod
     def error(message):
         """에러 메시지 (빨간색)"""
-        print(f"{Fore.RED}❌ {message}{Style.RESET_ALL}")
+        print(f"{Fore.RED}[오류] {message}{Style.RESET_ALL}")
     
     @staticmethod
     def debug(message):
         """디버그 메시지 (회색)"""
-        print(f"{Fore.LIGHTBLACK_EX}🔍 {message}{Style.RESET_ALL}")
+        print(f"{Fore.LIGHTBLACK_EX}[디버그] {message}{Style.RESET_ALL}")
     
     @staticmethod
     def highlight(message):
         """강조 메시지 (마젠타색)"""
-        print(f"{Fore.MAGENTA}🌟 {message}{Style.RESET_ALL}")
+        print(f"{Fore.MAGENTA}[강조] {message}{Style.RESET_ALL}")
     
     @staticmethod
     def process(message):
         """처리 중 메시지 (노란색 배경)"""
-        print(f"{Back.YELLOW}{Fore.BLACK}⏳ {message}{Style.RESET_ALL}")
+        print(f"{Back.YELLOW}{Fore.BLACK}[처리중] {message}{Style.RESET_ALL}")
 
 # 편의를 위한 전역 함수들
 def log_success(message):

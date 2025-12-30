@@ -19,7 +19,7 @@ try:
     TKINTER_AVAILABLE = True
 except ImportError:
     TKINTER_AVAILABLE = False
-    print("⚠️ tkinter가 설치되어 있지 않습니다. 시각적 표시 기능을 사용할 수 없습니다.")
+    print("[경고] tkinter가 설치되어 있지 않습니다. 시각적 표시 기능을 사용할 수 없습니다.")
 
 CONFIG_FILE = "bot_config.json"
 
@@ -181,12 +181,12 @@ def load_coordinates():
             chat_coords = tuple(config.get("chat_log_coords", []))
             
             if len(input_coords) != 2 or len(chat_coords) != 2:
-                print("❌ 좌표 형식이 올바르지 않습니다.")
+                print("[오류] 좌표 형식이 올바르지 않습니다.")
                 return None, None
             
             return input_coords, chat_coords
     except Exception as e:
-        print(f"❌ 설정 파일 로드 실패: {e}")
+        print(f"[오류] 설정 파일 로드 실패: {e}")
         return None, None
 
 
@@ -195,7 +195,7 @@ def main():
     print("=" * 60)
     print("좌표 영역 시각화 도구")
     print("=" * 60)
-    print("\n⚠️  주의사항:")
+    print("\n[주의사항]")
     print("1. 카카오톡 창이 보이는 상태에서 실행하세요")
     print("2. 빨간색 사각형: 입력창 영역")
     print("3. 파란색 사각형: 채팅 로그 영역")
