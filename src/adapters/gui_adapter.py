@@ -234,9 +234,28 @@ class KakaoGUIAdapter:
                     win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
                     time.sleep(0.1)
                 
-                # 포그라운드로 가져오기 (창 크기는 변경하지 않음)
-                win32gui.SetForegroundWindow(hwnd)
-                time.sleep(0.05)
+                # 포그라운드로 가져오기 (여러 방법 시도)
+                try:
+                    # 방법 1: SetForegroundWindow
+                    win32gui.SetForegroundWindow(hwnd)
+                    time.sleep(0.05)
+                except:
+                    try:
+                        # 방법 2: ShowWindow로 활성화
+                        win32gui.ShowWindow(hwnd, win32con.SW_SHOW)
+                        win32gui.SetForegroundWindow(hwnd)
+                        time.sleep(0.05)
+                    except:
+                        pass
+                
+                # 창이 실제로 포그라운드에 있는지 확인
+                try:
+                    foreground_hwnd = win32gui.GetForegroundWindow()
+                    if foreground_hwnd == hwnd:
+                        return True
+                except:
+                    pass
+                
                 return True
             except Exception:
                 pass
@@ -383,79 +402,157 @@ class KakaoGUIAdapter:
             채팅 로그 텍스트 또는 None
         """
         original_pos = None
-        try:
-            # 마우스 위치 저장 (복원 옵션이 활성화된 경우만)
-            if self.restore_mouse_position:
-                try:
-                    original_pos = self._save_mouse_position()
-                except Exception:
-                    pass
-            
-            # 카카오톡 창 활성화 시도 (실패해도 계속 진행)
+        max_retries = 3  # 최대 재시도 횟수
+        
+        for attempt in range(max_retries):
             try:
-                self._activate_kakao_window()
+                # 마우스 위치 저장 (복원 옵션이 활성화된 경우만)
+                if self.restore_mouse_position:
+                    try:
+                        original_pos = self._save_mouse_position()
+                    except Exception:
+                        pass
+                
+                # 카카오톡 창 활성화 시도 (재시도 로직 포함)
+                window_activated = False
+                for activate_attempt in range(2):
+                    try:
+                        if self._activate_kakao_window():
+                            window_activated = True
+                            time.sleep(0.1)  # 창 활성화 후 안정화 대기
+                            break
+                    except Exception as e:
+                        if activate_attempt == 1:
+                            print(f"[경고] 창 활성화 실패 (시도 {activate_attempt + 1}/2): {e}")
+                        time.sleep(0.1)
+                
+                # 채팅 로그 위치 동적 찾기 (이미지 인식 또는 좌표)
+                try:
+                    chat_x, chat_y = self._get_chat_log_position()
+                except Exception as e:
+                    if attempt == max_retries - 1:
+                        print(f"[오류] 채팅 로그 위치 찾기 실패: {e}")
+                    return None
+                
+                # 채팅 로그 영역 클릭 (좌표 기반, 즉시 클릭)
+                try:
+                    self._click_at_position(chat_x, chat_y)
+                    time.sleep(0.3)  # 클릭 후 텍스트 선택을 위한 대기 시간 증가
+                except Exception as e:
+                    if attempt == max_retries - 1:
+                        print(f"[오류] 채팅 로그 영역 클릭 실패: {e}")
+                    continue  # 재시도
+                
+                # 텍스트 복사 (재시도 로직 포함)
+                text = None
+                for copy_attempt in range(2):
+                    try:
+                        # 클립보드 초기화
+                        pyperclip.copy("")
+                        time.sleep(0.1)
+                        
+                        # 텍스트 선택 및 복사
+                        self.robust_hotkey('ctrl', 'a')
+                        time.sleep(0.2)  # 선택 대기
+                        self.robust_hotkey('ctrl', 'c')
+                        time.sleep(0.3)  # 복사 대기 시간 증가
+                        
+                        # 클립보드에서 텍스트 가져오기
+                        text = pyperclip.paste()
+                        
+                        # 디버깅: 텍스트 읽기 상태 확인
+                        if text is None:
+                            if copy_attempt == 1:
+                                print(f"[디버그] 클립보드가 None입니다 (시도 {copy_attempt + 1}/2)")
+                        elif not text.strip():
+                            if copy_attempt == 1:
+                                print(f"[디버그] 클립보드가 비어있습니다 (길이: {len(text)})")
+                        else:
+                            # 성공적으로 텍스트를 읽었음
+                            if copy_attempt == 0:
+                                break  # 첫 시도 성공
+                        
+                        # 텍스트가 실제로 복사되었는지 확인
+                        if text and text.strip():
+                            break  # 성공
+                        elif copy_attempt == 0:
+                            # 첫 시도 실패 시 창 다시 활성화 후 재시도
+                            if not window_activated:
+                                try:
+                                    self._activate_kakao_window()
+                                    time.sleep(0.2)
+                                except:
+                                    pass
+                            # 키보드 입력이 제대로 전달되도록 창 포커스 확인
+                            try:
+                                hwnd = self._get_kakao_window_handle()
+                                if hwnd:
+                                    win32gui.SetForegroundWindow(hwnd)
+                                    time.sleep(0.2)
+                            except:
+                                pass
+                            continue
+                    except Exception as e:
+                        if copy_attempt == 1:
+                            print(f"[오류] 텍스트 복사 실패 (시도 {copy_attempt + 1}/2): {e}")
+                        time.sleep(0.1)
+                        continue
+                
+                # 텍스트가 없으면 재시도
+                if not text or not text.strip():
+                    if attempt < max_retries - 1:
+                        time.sleep(0.5)  # 재시도 전 대기
+                        continue
+                    else:
+                        print(f"[경고] 채팅 로그를 읽을 수 없습니다 (빈 텍스트, 시도 {max_retries}회)")
+                        print(f"   - 클립보드 상태: {type(text).__name__}, 길이: {len(text) if text else 0}")
+                        print(f"   - 창 활성화: {window_activated}")
+                        print(f"   - 해결 방법:")
+                        print(f"     1. 카카오톡 창이 최상위에 있는지 확인")
+                        print(f"     2. 다른 프로그램이 클립보드를 사용 중인지 확인")
+                        print(f"     3. 좌표가 올바른지 확인 (python setup_coordinates.py)")
+                        return None
+                
+                # 입력창 위치 동적 찾기
+                try:
+                    input_x, input_y = self._get_input_box_position()
+                except Exception as e:
+                    # 입력창 위치를 찾지 못해도 텍스트는 반환
+                    pass
+                
+                # 입력창으로 포커스 이동 (좌표 기반, 즉시 클릭)
+                try:
+                    if 'input_x' in locals() and 'input_y' in locals():
+                        self._click_at_position(input_x, input_y)
+                        time.sleep(0.1)
+                except Exception as e:
+                    # 입력창 클릭 실패는 무시
+                    pass
+                
+                # 마우스 위치 복원 (옵션)
+                if self.restore_mouse_position and original_pos:
+                    try:
+                        self._restore_mouse_position(original_pos.x, original_pos.y)
+                    except Exception:
+                        pass
+                
+                return text
+                
             except Exception as e:
-                # 창 활성화 실패는 무시하고 계속
+                if attempt == max_retries - 1:
+                    print(f"[오류] 채팅 로그 가져오기 오류 (시도 {attempt + 1}/{max_retries}): {type(e).__name__}: {e}")
+                else:
+                    time.sleep(0.5)  # 재시도 전 대기
+                    continue
+        
+        # 모든 재시도 실패
+        # 에러 발생 시에도 마우스 위치 복원 시도
+        if self.restore_mouse_position and original_pos:
+            try:
+                self._restore_mouse_position(original_pos.x, original_pos.y)
+            except Exception:
                 pass
-            
-            # 채팅 로그 위치 동적 찾기 (이미지 인식 또는 좌표)
-            try:
-                chat_x, chat_y = self._get_chat_log_position()
-            except Exception as e:
-                print(f"[오류] 채팅 로그 위치 찾기 실패: {e}")
-                return None
-            
-            # 채팅 로그 영역 클릭 (좌표 기반, 즉시 클릭)
-            try:
-                self._click_at_position(chat_x, chat_y)
-                time.sleep(0.2)
-            except Exception as e:
-                print(f"[오류] 채팅 로그 영역 클릭 실패: {e}")
-                return None
-            
-            # 텍스트 복사
-            try:
-                pyperclip.copy("")
-                self.robust_hotkey('ctrl', 'a')
-                self.robust_hotkey('ctrl', 'c')
-                text = pyperclip.paste()
-            except Exception as e:
-                print(f"[오류] 텍스트 복사 실패: {e}")
-                return None
-            
-            # 입력창 위치 동적 찾기
-            try:
-                input_x, input_y = self._get_input_box_position()
-            except Exception as e:
-                print(f"[오류] 입력창 위치 찾기 실패: {e}")
-                # 입력창 위치를 찾지 못해도 텍스트는 반환
-            
-            # 입력창으로 포커스 이동 (좌표 기반, 즉시 클릭)
-            try:
-                if 'input_x' in locals() and 'input_y' in locals():
-                    self._click_at_position(input_x, input_y)
-                    time.sleep(0.1)
-            except Exception as e:
-                # 입력창 클릭 실패는 무시
-                pass
-            
-            # 마우스 위치 복원 (옵션)
-            if self.restore_mouse_position and original_pos:
-                try:
-                    self._restore_mouse_position(original_pos.x, original_pos.y)
-                except Exception:
-                    pass
-            
-            return text
-        except Exception as e:
-            print(f"[오류] 채팅 로그 가져오기 오류: {type(e).__name__}: {e}")
-            # 에러 발생 시에도 마우스 위치 복원 시도
-            if self.restore_mouse_position and original_pos:
-                try:
-                    self._restore_mouse_position(original_pos.x, original_pos.y)
-                except Exception:
-                    pass
-            return None
+        return None
     
     def _show_coordinate_overlay(self):
         """개발 모드: 좌표 영역을 시각적으로 표시"""

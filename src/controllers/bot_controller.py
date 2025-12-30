@@ -49,6 +49,8 @@ class BotController:
         self.is_paused = False
         self.pause_key_was_pressed = False
         self.bot_start_time = None  # 봇 시작 시간
+        self.consecutive_failures = 0  # 연속 실패 횟수
+        self.last_success_time = None  # 마지막 성공 시간
     
     def run(self):
         """봇 실행 (무한 루프)"""
@@ -130,19 +132,96 @@ class BotController:
                 try:
                     current_chat = self.gui_adapter.get_chat_log()
                 except Exception as e:
-                    print(f"[오류] 채팅 로그 가져오기 실패: {type(e).__name__}: {e}")
+                    self.consecutive_failures += 1
+                    if self.consecutive_failures >= 10:
+                        print(f"\n[경고] 채팅 로그 읽기 연속 실패 ({self.consecutive_failures}회)")
+                        print(f"   마지막 성공: {self.last_success_time.strftime('%H:%M:%S') if self.last_success_time else '없음'}")
+                        print(f"   카카오톡 창이 활성화되어 있는지 확인하세요")
+                        print(f"   좌표가 올바른지 확인하세요 (python setup_coordinates.py)")
+                        self.consecutive_failures = 0  # 경고 후 카운터 리셋
+                    else:
+                        print(f"[오류] 채팅 로그 가져오기 실패: {type(e).__name__}: {e}")
                     time.sleep(self.gui_adapter.check_interval)
                     continue
                 
                 if not current_chat:
+                    self.consecutive_failures += 1
+                    if self.consecutive_failures >= 10:
+                        print(f"\n[경고] 채팅 로그 읽기 연속 실패 ({self.consecutive_failures}회)")
+                        print(f"   마지막 성공: {self.last_success_time.strftime('%H:%M:%S') if self.last_success_time else '없음'}")
+                        print(f"   카카오톡 창이 활성화되어 있는지 확인하세요")
+                        print(f"   좌표가 올바른지 확인하세요 (python setup_coordinates.py)")
+                        print(f"   클립보드가 다른 프로그램에 의해 사용 중일 수 있습니다")
+                        self.consecutive_failures = 0  # 경고 후 카운터 리셋
+                    elif self.consecutive_failures % 5 == 0:
+                        # 5회마다 간단한 경고
+                        print(f"[경고] 채팅 로그 읽기 실패 ({self.consecutive_failures}회 연속)")
                     time.sleep(self.gui_adapter.check_interval)
                     continue
                 
-                # 이전에 확인한 텍스트와 다르면 키워드 확인
-                if current_chat != self.last_checked_text:
+                # 키워드 목록 정의
+                exchange_keywords = ["!달러", "!엔화", "!엔", "!유로", "!위안", "!파운드"]
+                summary_keywords = ["!요약", "!summary"]
+                word_freq_keywords = ["!단어빈도", "!wordfreq"]
+                all_keywords = exchange_keywords + summary_keywords + word_freq_keywords
+                
+                # 텍스트가 변경되지 않았지만 키워드가 있는지 확인
+                text_changed = current_chat != self.last_checked_text
+                should_process = text_changed
+                detected_keyword = None
+                
+                if not text_changed and current_chat:
+                    # 텍스트는 같지만 키워드가 있고 아직 처리하지 않았는지 확인
+                    for kw in all_keywords:
+                        if kw in current_chat:
+                            keyword_pos = current_chat.rfind(kw)
+                            last_pos = self.last_keyword_positions.get(kw, -1)
+                            if keyword_pos > last_pos:
+                                should_process = True
+                                detected_keyword = kw
+                                print(f"[디버그] 새로운 키워드 발견: {kw} (위치: {keyword_pos}), 처리 진행")
+                                break
+                    
+                    if not should_process:
+                        # 변경 없고 처리할 키워드도 없으면 건너뛰기
+                        time.sleep(self.gui_adapter.check_interval)
+                        continue
+                elif text_changed:
+                    # 텍스트가 변경되었을 때도 키워드 위치 확인
+                    for kw in all_keywords:
+                        if kw in current_chat:
+                            keyword_pos = current_chat.rfind(kw)
+                            last_pos = self.last_keyword_positions.get(kw, -1)
+                            if keyword_pos > last_pos:
+                                detected_keyword = kw
+                                break
+                
+                # 성공 시 카운터 리셋
+                if self.consecutive_failures > 0:
+                    print(f"[복구] 채팅 로그 읽기 성공 (이전 실패: {self.consecutive_failures}회)")
+                    self.consecutive_failures = 0
+                self.last_success_time = datetime.now()
+                
+                # 디버깅: 텍스트 길이 확인
+                text_length = len(current_chat) if current_chat else 0
+                if text_length > 0 and text_length != len(self.last_checked_text) if self.last_checked_text else True:
+                    # 텍스트가 변경되었거나 처음 읽는 경우
+                    if not self.last_checked_text:
+                        print(f"[디버그] 채팅 로그 읽기 성공 (길이: {text_length})")
+                    elif current_chat != self.last_checked_text:
+                        print(f"[디버그] 채팅 로그 변경 감지 (이전: {len(self.last_checked_text)}, 현재: {text_length})")
+                
+                # 텍스트가 변경되었거나 키워드가 있으면 처리
+                if should_process:
                     try:
                         # 채팅 로그를 파싱하여 개별 메시지 추출
                         parsed_messages = ChatParser.parse_chat_log(current_chat)
+                        
+                        # 디버깅: 파싱 결과 확인
+                        if parsed_messages:
+                            print(f"[디버그] 파싱 성공: {len(parsed_messages)}개 메시지")
+                        else:
+                            print(f"[디버그] 파싱 실패 또는 메시지 없음, 키워드 검사 진행")
                         
                         # 봇 시작 시간 이후의 메시지만 처리
                         new_messages = []
@@ -160,7 +239,8 @@ class BotController:
                             # 파싱 실패 시: 키워드가 있는 경우만 처리
                             exchange_keywords = ["!달러", "!엔화", "!엔", "!유로", "!위안", "!파운드"]
                             summary_keywords = ["!요약", "!summary"]
-                            all_keywords = exchange_keywords + summary_keywords
+                            word_freq_keywords = ["!단어빈도", "!wordfreq"]
+                            all_keywords = exchange_keywords + summary_keywords + word_freq_keywords
                             
                             # 이전 텍스트와 비교하여 새로운 부분만 확인
                             if self.last_checked_text and current_chat.startswith(self.last_checked_text):
@@ -181,8 +261,17 @@ class BotController:
                         
                         # 새로운 메시지가 없으면 건너뛰기 (이전 메시지들)
                         if not new_messages:
+                            if parsed_messages:
+                                print(f"[디버그] 봇 시작 시간 이전 메시지이므로 건너뜀")
+                            # 키워드가 감지되었지만 메시지가 없으면 키워드 위치만 업데이트
+                            if detected_keyword:
+                                keyword_pos = current_chat.rfind(detected_keyword)
+                                self.last_keyword_positions[detected_keyword] = keyword_pos
+                                print(f"[디버그] 키워드 위치 업데이트: {detected_keyword} -> {keyword_pos}")
                             self.last_checked_text = current_chat
                             continue
+                        
+                        print(f"[디버그] 새로운 메시지 {len(new_messages)}개 처리 시작")
                         
                         # 가장 최근 메시지 처리
                         latest_message = new_messages[-1]
@@ -213,16 +302,24 @@ class BotController:
                         
                         # 메시지 처리 (예외 처리 강화)
                         try:
+                            print(f"[디버그] 메시지 처리 중: {message_content[:50]}...")
                             response = self.message_service.process_message(message)
+                            if response:
+                                print(f"[디버그] 응답 생성됨 (길이: {len(response)})")
+                            else:
+                                print(f"[디버그] 응답 없음 (키워드 없음)")
                         except Exception as e:
                             print(f"[오류] 메시지 처리 오류: {type(e).__name__}: {e}")
+                            import traceback
+                            traceback.print_exc()
                             response = None
                         
                         if response:
                             # 새로운 키워드가 나타났는지 확인 (중복 응답 방지)
                             exchange_keywords = ["!달러", "!엔화", "!엔", "!유로", "!위안", "!파운드"]
                             summary_keywords = ["!요약", "!summary"]
-                            all_keywords = exchange_keywords + summary_keywords
+                            word_freq_keywords = ["!단어빈도", "!wordfreq"]
+                            all_keywords = exchange_keywords + summary_keywords + word_freq_keywords
                             
                             try:
                                 keyword = message.extract_keyword(all_keywords)
@@ -238,15 +335,20 @@ class BotController:
                                     if current_keyword_position > last_position:
                                         print(f"\n'{keyword}' 감지! 처리 중...")
                                         
-                                        # 요약 키워드인 경우 처리 시간이 걸릴 수 있음을 알림
+                                        # 처리 시간이 걸릴 수 있는 키워드 알림
                                         if keyword in summary_keywords:
                                             print("대화 요약 생성 중... (시간이 걸릴 수 있습니다)")
+                                        elif keyword in word_freq_keywords:
+                                            print("단어 빈도 분석 중... (시간이 걸릴 수 있습니다)")
                                         
                                         # 응답 전송 (예외 처리 강화)
                                         try:
                                             if self.gui_adapter.send_message(response):
                                                 print(f"응답 전송 완료")
+                                                # 키워드 위치 업데이트 (중복 응답 방지)
                                                 self.last_keyword_positions[keyword] = current_keyword_position
+                                                # last_checked_text도 업데이트하여 봇이 보낸 응답을 다시 처리하지 않도록
+                                                self.last_checked_text = current_chat
                                             else:
                                                 print("[오류] 메시지 전송 실패")
                                         except Exception as e:

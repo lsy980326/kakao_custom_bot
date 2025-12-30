@@ -58,25 +58,35 @@ def summarize_conversation(chat_log_service: ChatLogService = None) -> Conversat
     formatted_messages = chat_log_service.format_messages_for_summary(messages)
     log_success(f"총 {len(messages)}개의 메시지를 조회했습니다.")
     
-    # LLM 제공자 결정
-    provider = get_llm_provider()
-    openai_count = get_openai_count()
+    # LLM 제공자 결정 (기본값: Ollama로 변경)
+    # OpenAI를 사용하려면 환경 변수 USE_OPENAI=true로 설정
+    use_openai = os.getenv("USE_OPENAI", "").lower() in ("true", "1", "yes")
+    provider = "ollama"  # 기본값: Ollama
     
-    if provider == "openai":
-        log_process(f"OpenAI 사용 (현재 사용 횟수: {openai_count}/10)")
-        api_key = os.getenv("OPENAI_API_KEY")
-        if not api_key:
-            log_warning("OpenAI API 키가 설정되지 않았습니다. Ollama로 전환합니다.")
-            provider = "ollama"
+    if use_openai:
+        provider = get_llm_provider()
+        openai_count = get_openai_count()
+        
+        if provider == "openai":
+            log_process(f"OpenAI 사용 (현재 사용 횟수: {openai_count}/10)")
+            api_key = os.getenv("OPENAI_API_KEY")
+            if not api_key:
+                log_warning("OpenAI API 키가 설정되지 않았습니다. Ollama로 전환합니다.")
+                provider = "ollama"
+            else:
+                # 비용 최소화: gpt-3.5-turbo 사용 (gpt-4o-mini보다 저렴)
+                llm = ChatOpenAI(
+                    temperature=0,
+                    model="gpt-3.5-turbo",  # 최저 비용 모델
+                    api_key=api_key
+                )
+    
+    # Ollama 사용 (기본값 또는 OpenAI 사용 불가 시)
+    if provider == "ollama":
+        if use_openai:
+            log_process("Ollama 사용 (OpenAI 사용 횟수 초과 또는 API 키 없음)")
         else:
-            # 비용 최소화: gpt-3.5-turbo 사용 (gpt-4o-mini보다 저렴)
-            llm = ChatOpenAI(
-                temperature=0,
-                model="gpt-3.5-turbo",  # 최저 비용 모델
-                api_key=api_key
-            )
-    else:
-        log_process("Ollama 사용 (OpenAI 사용 횟수 초과 또는 API 키 없음)")
+            log_process("Ollama 사용 (기본 모델)")
         llm = ChatOllama(
             model="llama3",  # Ollama에서 사용할 모델
             temperature=0
@@ -133,12 +143,15 @@ def summarize_conversation(chat_log_service: ChatLogService = None) -> Conversat
         return result
     except Exception as e:
         log_error(f"대화 요약 중 오류 발생: {e}")
-        # 오류 발생 시 기본 요약 반환
+        # 오류 발생 시 기본 요약 반환 (필수 필드 포함)
+        from output_parsers import TimeBasedTopic
+        error_message = str(e)
+        if "10061" in error_message or "연결" in error_message:
+            error_message = "Ollama 서버에 연결할 수 없습니다. Ollama가 실행 중인지 확인하세요."
         return ConversationSummary(
-            summary=f"요약 생성 중 오류가 발생했습니다: {str(e)}",
-            key_topics=[],
-            participants=[],
-            sentiment="오류"
+            time_based_topics=[],
+            overall_summary=f"요약 생성 중 오류가 발생했습니다: {error_message}",
+            participants=[]
         )
 
 

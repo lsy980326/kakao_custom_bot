@@ -1,11 +1,5 @@
 {
-  "kakao_window_title": "☆☆한사랑 배드민턴☆☆",
-  "input_box_coords": [
-    -1838,
-    933
-  ],
-  "chat_log_coords": [
-    -973,
-    897
-  ]
+  "kakao_window_title": "◆ 소드마스터 키우기◆",
+  "input_box_coords": [-1838, 933],
+  "chat_log_coords": [-973, 897]
 }
