@@ -163,7 +163,8 @@ class BotController:
                 exchange_keywords = ["!달러", "!엔화", "!엔", "!유로", "!위안", "!파운드"]
                 summary_keywords = ["!요약", "!summary"]
                 word_freq_keywords = ["!단어빈도", "!wordfreq"]
-                all_keywords = exchange_keywords + summary_keywords + word_freq_keywords
+                analysis_keywords = ["!분석"]
+                all_keywords = exchange_keywords + summary_keywords + word_freq_keywords + analysis_keywords
                 
                 # 텍스트가 변경되지 않았지만 키워드가 있는지 확인
                 text_changed = current_chat != self.last_checked_text
@@ -240,7 +241,8 @@ class BotController:
                             exchange_keywords = ["!달러", "!엔화", "!엔", "!유로", "!위안", "!파운드"]
                             summary_keywords = ["!요약", "!summary"]
                             word_freq_keywords = ["!단어빈도", "!wordfreq"]
-                            all_keywords = exchange_keywords + summary_keywords + word_freq_keywords
+                            analysis_keywords = ["!분석"]
+                            all_keywords = exchange_keywords + summary_keywords + word_freq_keywords + analysis_keywords
                             
                             # 이전 텍스트와 비교하여 새로운 부분만 확인
                             if self.last_checked_text and current_chat.startswith(self.last_checked_text):
@@ -319,7 +321,8 @@ class BotController:
                             exchange_keywords = ["!달러", "!엔화", "!엔", "!유로", "!위안", "!파운드"]
                             summary_keywords = ["!요약", "!summary"]
                             word_freq_keywords = ["!단어빈도", "!wordfreq"]
-                            all_keywords = exchange_keywords + summary_keywords + word_freq_keywords
+                            analysis_keywords = ["!분석"]
+                            all_keywords = exchange_keywords + summary_keywords + word_freq_keywords + analysis_keywords
                             
                             try:
                                 keyword = message.extract_keyword(all_keywords)
@@ -340,6 +343,8 @@ class BotController:
                                             print("대화 요약 생성 중... (시간이 걸릴 수 있습니다)")
                                         elif keyword in word_freq_keywords:
                                             print("단어 빈도 분석 중... (시간이 걸릴 수 있습니다)")
+                                        elif keyword in analysis_keywords:
+                                            print("채팅 분석 중... (시간이 걸릴 수 있습니다)")
                                         
                                         # 응답 전송 (예외 처리 강화)
                                         try:
