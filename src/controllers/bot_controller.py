@@ -120,7 +120,10 @@ class BotController:
                     if response:
                         # 새로운 키워드가 나타났는지 확인 (중복 응답 방지)
                         exchange_keywords = ["!달러", "!엔화", "!엔", "!유로", "!위안", "!파운드"]
-                        keyword = message.extract_keyword(exchange_keywords)
+                        summary_keywords = ["!요약", "!summary"]
+                        all_keywords = exchange_keywords + summary_keywords
+                        
+                        keyword = message.extract_keyword(all_keywords)
                         
                         if keyword:
                             current_keyword_position = current_chat.rfind(keyword)
@@ -128,9 +131,13 @@ class BotController:
                             if current_keyword_position > self.last_keyword_positions.get(keyword, -1):
                                 print(f"\n'{keyword}' 감지! 처리 중...")
                                 
+                                # 요약 키워드인 경우 처리 시간이 걸릴 수 있음을 알림
+                                if keyword in summary_keywords:
+                                    print("대화 요약 생성 중... (시간이 걸릴 수 있습니다)")
+                                
                                 # 응답 전송
                                 if self.gui_adapter.send_message(response):
-                                    print(f"'{response}' 전송 완료")
+                                    print(f"응답 전송 완료")
                                     self.last_keyword_positions[keyword] = current_keyword_position
                                 else:
                                     print("⚠️ 메시지 전송 실패")

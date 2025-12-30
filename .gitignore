@@ -55,6 +55,9 @@ chat_logs/
 chat_logs/**/*.json
 chat_logs/**/index.json
 
+# LLM usage tracking
+llm_usage.json
+
 # Macro and temporary files
 temp/
 enhance_macro.py
