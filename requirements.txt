@@ -9,6 +9,7 @@ keyboard>=0.13.5
 
 # Windows support (optional)
 pywin32>=306; sys_platform == 'win32'
+uiautomation>=2.0.0; sys_platform == 'win32'
 
 # LangChain dependencies
 langchain>=0.1.0

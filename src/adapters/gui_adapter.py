@@ -17,6 +17,7 @@ from typing import Optional, Tuple
 # 윈도우 핸들링 (Windows 전용)
 WINDOW_HANDLING_AVAILABLE = False
 WIN32API_AVAILABLE = False
+UIAUTOMATION_AVAILABLE = False
 if sys.platform == 'win32':
     try:
         import win32gui
@@ -24,6 +25,12 @@ if sys.platform == 'win32':
         import win32api
         WINDOW_HANDLING_AVAILABLE = True
         WIN32API_AVAILABLE = True
+    except ImportError:
+        pass
+    
+    try:
+        import uiautomation as auto
+        UIAUTOMATION_AVAILABLE = True
     except ImportError:
         pass
 
@@ -394,13 +401,244 @@ class KakaoGUIAdapter:
                     pass
             return False
     
-    def get_chat_log(self) -> Optional[str]:
+    def _get_chat_log_ui_automation(self, max_messages: int = 10) -> Optional[str]:
         """
-        채팅 로그 가져오기 (좌표 기반 클릭)
+        UI Automation을 사용하여 마지막 N개 말풍선 추출
+        
+        Args:
+            max_messages: 가져올 최대 메시지 수 (기본값: 10)
+        
+        Returns:
+            마지막 N개 말풍선의 텍스트 (줄바꿈으로 구분) 또는 None
+        """
+        if not UIAUTOMATION_AVAILABLE:
+            return None
+        
+        try:
+            # 카카오톡 창 찾기
+            hwnd = self._get_kakao_window_handle()
+            if not hwnd:
+                return None
+            
+            # UI Automation으로 창 찾기
+            window = auto.WindowControl(Handle=hwnd)
+            if not window.Exists(0, 0):
+                return None
+            
+            # 채팅 리스트 컨트롤 찾기 (여러 방법 시도)
+            chat_list = None
+            
+            # 방법 1: 좌표 기반으로 요소 찾기 (채팅 로그 좌표 사용)
+            chat_x, chat_y = self._get_chat_log_position()
+            try:
+                # 좌표에서 요소 찾기
+                element_at_point = auto.ControlFromPoint(chat_x, chat_y)
+                if element_at_point:
+                    print(f"[디버그] UI Automation: 좌표 ({chat_x}, {chat_y})에서 요소 발견: {element_at_point.ControlTypeName}")
+                    # 이 요소의 부모나 형제 중 리스트 찾기
+                    parent = element_at_point.GetParentControl()
+                    if parent:
+                        # 부모의 자식들 중 리스트 형태 찾기
+                        siblings = parent.GetChildren()
+                        for sibling in siblings:
+                            if sibling.ControlTypeName in ['ListControl', 'DataGridControl', 'TableControl', 'ScrollViewerControl']:
+                                sub_children = sibling.GetChildren()
+                                if len(sub_children) > 0:
+                                    chat_list = sibling
+                                    print(f"[디버그] UI Automation: 좌표 기반으로 리스트 컨트롤 발견")
+                                    break
+            except Exception as e:
+                print(f"[디버그] UI Automation: 좌표 기반 탐색 실패: {e}")
+            
+            # 방법 2: 모든 자식 요소 탐색하여 리스트 형태 찾기 (더 적극적으로)
+            if not chat_list:
+                def find_list_control(parent, depth=0, max_depth=10, found_controls=None):
+                    """재귀적으로 리스트 컨트롤 찾기 (더 깊이 탐색)"""
+                    if found_controls is None:
+                        found_controls = []
+                    
+                    if depth > max_depth:
+                        return None
+                    
+                    try:
+                        children = parent.GetChildren()
+                        for child in children:
+                            try:
+                                control_type = child.ControlTypeName
+                                
+                                # 리스트 형태의 컨트롤 찾기
+                                if control_type in ['ListControl', 'DataGridControl', 'TableControl', 'ScrollViewerControl', 'CustomControl']:
+                                    sub_children = child.GetChildren()
+                                    if len(sub_children) > 2:  # 최소 3개 이상의 자식이 있어야 실제 리스트
+                                        found_controls.append((child, control_type, len(sub_children), depth))
+                                
+                                # 재귀적으로 하위 요소 탐색
+                                result = find_list_control(child, depth + 1, max_depth, found_controls)
+                                if result:
+                                    return result
+                            except Exception as e:
+                                continue
+                    except:
+                        pass
+                    
+                    # 최상위 레벨에서 찾은 컨트롤 중 가장 많은 자식을 가진 것 선택
+                    if depth == 0 and found_controls:
+                        # 자식이 많고 깊이가 얕은 것 우선
+                        found_controls.sort(key=lambda x: (x[2], -x[3]), reverse=True)
+                        if found_controls:
+                            print(f"[디버그] UI Automation: 후보 컨트롤 {len(found_controls)}개 발견")
+                            for ctrl, ctrl_type, child_count, dep in found_controls[:3]:
+                                print(f"  - {ctrl_type}: 자식 {child_count}개, 깊이 {dep}")
+                            return found_controls[0][0]
+                    
+                    return None
+                
+                chat_list = find_list_control(window, max_depth=10)
+            
+            # 방법 3: 모든 컨트롤 타입 출력 (디버깅용)
+            if not chat_list:
+                def print_all_controls(parent, depth=0, max_depth=3, indent=""):
+                    """모든 컨트롤 타입 출력 (디버깅)"""
+                    if depth > max_depth:
+                        return
+                    try:
+                        children = parent.GetChildren()
+                        for child in children:
+                            try:
+                                ctrl_type = child.ControlTypeName
+                                name = child.Name or ""
+                                child_count = len(child.GetChildren())
+                                print(f"{indent}[{depth}] {ctrl_type}: {name[:30]} (자식 {child_count}개)")
+                                if depth < max_depth:
+                                    print_all_controls(child, depth + 1, max_depth, indent + "  ")
+                            except:
+                                continue
+                    except:
+                        pass
+                
+                print(f"[디버그] UI Automation: 창 구조 탐색 시작...")
+                print_all_controls(window, max_depth=4)
+            
+            if not chat_list:
+                print(f"[디버그] UI Automation: 채팅 리스트 컨트롤을 찾을 수 없습니다")
+                return None
+            
+            print(f"[디버그] UI Automation: 채팅 리스트 컨트롤 발견 (타입: {chat_list.ControlTypeName})")
+            
+            # 마지막 N개 자식 요소 찾기
+            children = chat_list.GetChildren()
+            if not children:
+                print(f"[디버그] UI Automation: 채팅 리스트에 자식 요소가 없습니다")
+                return None
+            
+            print(f"[디버그] UI Automation: 채팅 리스트 자식 요소 {len(children)}개 발견")
+            
+            # 마지막부터 역순으로 텍스트가 있는 요소 찾기
+            messages = []
+            found_count = 0
+            
+            def extract_text_from_element(element, depth=0, max_depth=3):
+                """요소에서 텍스트 추출 (재귀적)"""
+                if depth > max_depth:
+                    return None
+                
+                texts = []
+                
+                # 방법 1: 직접 Name 속성
+                try:
+                    name = element.Name
+                    if name and name.strip() and len(name) > 3:  # 너무 짧은 텍스트 제외
+                        texts.append(name)
+                except:
+                    pass
+                
+                # 방법 2: LegacyIAccessiblePattern
+                try:
+                    pattern = element.GetLegacyIAccessiblePattern()
+                    if pattern:
+                        accessible_name = pattern.CurrentName
+                        if accessible_name and accessible_name.strip() and len(accessible_name) > 3:
+                            texts.append(accessible_name)
+                except:
+                    pass
+                
+                # 방법 3: TextPattern (텍스트 컨트롤)
+                try:
+                    text_pattern = element.GetTextPattern()
+                    if text_pattern:
+                        text_range = text_pattern.DocumentRange
+                        text = text_range.GetText(-1)
+                        if text and text.strip() and len(text) > 3:
+                            texts.append(text)
+                except:
+                    pass
+                
+                # 방법 4: 하위 요소에서 재귀적으로 찾기
+                try:
+                    sub_children = element.GetChildren()
+                    for sub_child in sub_children:
+                        sub_text = extract_text_from_element(sub_child, depth + 1, max_depth)
+                        if sub_text:
+                            texts.append(sub_text)
+                except:
+                    pass
+                
+                # 가장 긴 텍스트 반환
+                if texts:
+                    return max(texts, key=len)
+                return None
+            
+            for i in range(len(children) - 1, -1, -1):
+                if found_count >= max_messages:
+                    break
+                
+                child = children[i]
+                text = extract_text_from_element(child)
+                
+                if text and text.strip() and len(text) > 3:  # 최소 길이 체크
+                    messages.insert(0, text)  # 시간순 정렬을 위해 앞에 삽입
+                    found_count += 1
+                    print(f"[디버그] UI Automation: 메시지 {found_count} 추출 (길이: {len(text)})")
+            
+            if not messages:
+                print(f"[디버그] UI Automation: 추출된 메시지가 없습니다")
+                return None
+            
+            # 여러 메시지를 줄바꿈으로 연결
+            result = '\n'.join(messages)
+            print(f"[디버그] UI Automation: 총 {len(messages)}개 메시지 추출 완료 (전체 길이: {len(result)})")
+            return result
+            
+        except Exception as e:
+            print(f"[디버그] UI Automation 오류: {e}")
+            return None
+    
+    def get_chat_log(self, incremental: bool = True, max_lines: int = 100, use_ui_automation: bool = True, last_text: Optional[str] = None) -> Optional[str]:
+        """
+        채팅 로그 가져오기
+        
+        Args:
+            incremental: 증분 읽기 사용 여부 (기본값: True)
+                        참고: 카카오톡에서는 부분 선택이 불안정하므로 항상 전체를 읽고,
+                        파싱 후 마지막 N개 메시지만 처리하는 방식으로 최적화됩니다.
+            max_lines: 증분 읽기 시 처리할 최대 메시지 수 (기본값: 100)
+            use_ui_automation: UI Automation 사용 시도 여부 (기본값: True)
+                              True: UI Automation으로 마지막 말풍선만 추출 시도
+                              False: 기존 방식 사용
+            last_text: 이전에 읽은 텍스트 (증분 추출용, 기본값: None)
         
         Returns:
             채팅 로그 텍스트 또는 None
         """
+        # UI Automation 방식은 카카오톡 구조상 접근이 어려워 비활성화
+        # 대신 마우스 드래그 방식으로 마지막 말풍선만 선택하는 방식 사용
+        # if use_ui_automation and UIAUTOMATION_AVAILABLE:
+        #     ui_text = self._get_chat_log_ui_automation(max_messages=max_lines)
+        #     if ui_text and len(ui_text) > 10:
+        #         print(f"[디버그] UI Automation으로 마지막 말풍선 추출 성공 (길이: {len(ui_text)})")
+        #         return ui_text
+        
+        # 기존 방식 (전체 선택)
         original_pos = None
         max_retries = 3  # 최대 재시도 횟수
         
@@ -451,14 +689,79 @@ class KakaoGUIAdapter:
                         pyperclip.copy("")
                         time.sleep(0.1)
                         
-                        # 텍스트 선택 및 복사
-                        self.robust_hotkey('ctrl', 'a')
-                        time.sleep(0.2)  # 선택 대기
-                        self.robust_hotkey('ctrl', 'c')
-                        time.sleep(0.3)  # 복사 대기 시간 증가
-                        
-                        # 클립보드에서 텍스트 가져오기
-                        text = pyperclip.paste()
+                        # 마지막 말풍선만 선택하는 방식
+                        if incremental:
+                            # 마우스 드래그로 마지막 말풍선 선택
+                            # 중요: 먼저 채팅 로그 영역을 클릭해 포커스를 맞춘 뒤 End를 눌러야 실제로 맨 아래로 이동함
+                            chat_x, chat_y = self._get_chat_log_position()
+                            
+                            # 채팅 로그 영역 클릭하여 포커스 맞추기
+                            self._click_at_position(chat_x, chat_y)
+                            time.sleep(0.2)
+
+                            # 맨 아래로 스크롤 (2회로 안정화)
+                            pyautogui.press('end')
+                            time.sleep(0.15)
+                            pyautogui.press('end')
+                            time.sleep(0.3)  # 스크롤 완료 대기 시간 증가
+                            
+                            # 마지막 말풍선은 보통 채팅 로그 좌표보다 약간 위에 있음
+                            # 카카오톡 말풍선 높이를 고려하여 드래그
+                            # max_lines에 따라 드래그 범위 조정 (한 줄당 약 50픽셀 가정)
+                            drag_height = min(max_lines * 50, 300)  # 최대 300픽셀
+                            
+                            # 마지막 말풍선 위치 계산
+                            # 채팅 로그 좌표는 입력창 근처이므로, 실제 마지막 메시지는 그보다 위
+                            # 드래그 시작: 마지막 메시지 끝 부분
+                            start_y = chat_y - 50  # 마지막 메시지 끝 부분
+                            # 드래그 끝: 위로 드래그 (약 3-5개 메시지 선택)
+                            end_y = chat_y - drag_height - 50  # 추가 여유 공간
+                            
+                            print(f"[디버그] 마우스 드래그: ({chat_x}, {start_y}) -> ({chat_x}, {end_y}), 높이: {drag_height + 50}px")
+                            
+                            # 마우스를 시작 위치로 이동 (부드럽게)
+                            pyautogui.moveTo(chat_x, start_y, duration=0.15)
+                            time.sleep(0.1)
+                            
+                            # 드래그 시작 (마우스 왼쪽 버튼 누르기)
+                            pyautogui.mouseDown(button='left')
+                            time.sleep(0.2)  # 드래그 시작 안정화
+                            
+                            # 위로 드래그 (더 천천히, 부드럽게)
+                            pyautogui.moveTo(chat_x, end_y, duration=0.6)
+                            time.sleep(0.2)  # 드래그 완료 대기
+                            
+                            # 드래그 종료 (마우스 왼쪽 버튼 떼기)
+                            pyautogui.mouseUp(button='left')
+                            time.sleep(0.4)  # 선택 완료 대기 시간 증가 (카카오톡 반응 시간 고려)
+                            
+                            # 복사
+                            self.robust_hotkey('ctrl', 'c')
+                            time.sleep(0.3)  # 복사 대기 시간 증가
+                            
+                            # 클립보드에서 텍스트 가져오기
+                            text = pyperclip.paste()
+                            
+                            # 드래그로 선택한 텍스트가 비어있으면 전체 선택으로 폴백
+                            if not text or not text.strip() or len(text) < 10:
+                                print(f"[디버그] 드래그 선택 실패 (길이: {len(text) if text else 0}), 전체 선택으로 폴백")
+                                # 전체 선택으로 폴백
+                                self.robust_hotkey('ctrl', 'a')
+                                time.sleep(0.2)
+                                self.robust_hotkey('ctrl', 'c')
+                                time.sleep(0.3)
+                                text = pyperclip.paste()
+                        else:
+                            # 전체 선택 (기존 방식)
+                            self.robust_hotkey('ctrl', 'a')
+                            time.sleep(0.2)  # 선택 대기
+                            
+                            # 복사
+                            self.robust_hotkey('ctrl', 'c')
+                            time.sleep(0.3)  # 복사 대기 시간 증가
+                            
+                            # 클립보드에서 텍스트 가져오기
+                            text = pyperclip.paste()
                         
                         # 디버깅: 텍스트 읽기 상태 확인
                         if text is None:
@@ -469,6 +772,7 @@ class KakaoGUIAdapter:
                                 print(f"[디버그] 클립보드가 비어있습니다 (길이: {len(text)})")
                         else:
                             # 성공적으로 텍스트를 읽었음
+                            print(f"[디버그] 텍스트 복사 성공 (길이: {len(text)})")
                             if copy_attempt == 0:
                                 break  # 첫 시도 성공
                         

@@ -6,6 +6,7 @@
 
 import sys
 import time
+import hashlib
 from datetime import datetime
 from typing import Optional
 
@@ -51,6 +52,9 @@ class BotController:
         self.bot_start_time = None  # 봇 시작 시간
         self.consecutive_failures = 0  # 연속 실패 횟수
         self.last_success_time = None  # 마지막 성공 시간
+        self.last_processed_message_hash = None  # 마지막 처리한 메시지 해시
+        self.last_sent_response_hash = None  # 마지막으로 응답을 전송한 트리거 메시지 해시
+        self.use_incremental_reading = True  # 증분 읽기 사용 여부
     
     def run(self):
         """봇 실행 (무한 루프)"""
@@ -130,7 +134,11 @@ class BotController:
             try:
                 # 채팅 로그 가져오기 (예외 처리 강화)
                 try:
-                    current_chat = self.gui_adapter.get_chat_log()
+                    # 증분 읽기 사용 (최신 메시지만 읽기)
+                    current_chat = self.gui_adapter.get_chat_log(
+                        incremental=self.use_incremental_reading,
+                        max_lines=100  # 최근 100줄만 읽기
+                    )
                 except Exception as e:
                     self.consecutive_failures += 1
                     if self.consecutive_failures >= 10:
@@ -224,18 +232,44 @@ class BotController:
                         else:
                             print(f"[디버그] 파싱 실패 또는 메시지 없음, 키워드 검사 진행")
                         
-                        # 봇 시작 시간 이후의 메시지만 처리
+                        # 성능 최적화: 마지막 N개 메시지만 처리 (증분 읽기 효과)
+                        # 전체를 읽되, 파싱 후 최신 메시지만 처리하여 성능 개선
+                        max_messages_to_process = 100 if self.use_incremental_reading else None
+                        
+                        # 봇 시작 시간 이후의 메시지만 처리 + 중복 메시지 제거
                         new_messages = []
                         if parsed_messages:
-                            for msg in parsed_messages:
+                            # 최신 메시지부터 처리 (역순으로 처리하여 최신 메시지 우선)
+                            messages_to_check = list(reversed(parsed_messages))
+                            if max_messages_to_process:
+                                messages_to_check = messages_to_check[:max_messages_to_process]
+                            
+                            for msg in messages_to_check:
+                                # 메시지 해시 생성 (중복 체크용)
+                                msg_content = msg.get("content", "")
+                                msg_sender = msg.get("sender", "")
                                 msg_timestamp = msg.get("timestamp")
-                                if msg_timestamp and self.bot_start_time:
-                                    # 메시지 타임스탬프가 봇 시작 시간 이후인지 확인
-                                    if msg_timestamp >= self.bot_start_time:
-                                        new_messages.append(msg)
-                                else:
-                                    # 타임스탬프가 없으면 현재 시간으로 간주하고 처리
+                                msg_hash_str = f"{msg_sender}|{msg_content}|{msg_timestamp}"
+                                msg_hash = hashlib.md5(msg_hash_str.encode('utf-8')).hexdigest()
+                                
+                                # 이미 처리한 메시지는 건너뛰기
+                                if self.last_processed_message_hash == msg_hash:
+                                    continue  # 중복 메시지
+                                # 부분 로그(증분) 모드에서는 날짜/시간 헤더가 잘려 파싱 시간이 과거로 나올 수 있음.
+                                # 이 경우 bot_start_time 필터를 적용하면 "새 메시지"도 과거로 인식되어 영원히 스킵됨.
+                                # => 증분 모드에서는 시간 필터를 끄고, 해시 기반으로만 중복 방지한다.
+                                if self.use_incremental_reading:
                                     new_messages.append(msg)
+                                else:
+                                    # 전체 로그 모드에서만 봇 시작 시간 이후 필터 적용
+                                    if msg_timestamp and self.bot_start_time:
+                                        if msg_timestamp >= self.bot_start_time:
+                                            new_messages.append(msg)
+                                    else:
+                                        new_messages.append(msg)
+                            
+                            # 다시 시간순으로 정렬 (최신이 마지막)
+                            new_messages.reverse()
                         else:
                             # 파싱 실패 시: 키워드가 있는 경우만 처리
                             exchange_keywords = ["!달러", "!엔화", "!엔", "!유로", "!위안", "!파운드"]
@@ -264,7 +298,10 @@ class BotController:
                         # 새로운 메시지가 없으면 건너뛰기 (이전 메시지들)
                         if not new_messages:
                             if parsed_messages:
-                                print(f"[디버그] 봇 시작 시간 이전 메시지이므로 건너뜀")
+                                if self.use_incremental_reading:
+                                    print(f"[디버그] 새 메시지 없음(중복/해시 동일)으로 건너뜀")
+                                else:
+                                    print(f"[디버그] 봇 시작 시간 이전 메시지이므로 건너뜀")
                             # 키워드가 감지되었지만 메시지가 없으면 키워드 위치만 업데이트
                             if detected_keyword:
                                 keyword_pos = current_chat.rfind(detected_keyword)
@@ -275,9 +312,21 @@ class BotController:
                         
                         print(f"[디버그] 새로운 메시지 {len(new_messages)}개 처리 시작")
                         
+                        # 새로운 메시지가 없으면 건너뛰기
+                        if not new_messages:
+                            self.last_checked_text = current_chat
+                            continue
+                        
                         # 가장 최근 메시지 처리
                         latest_message = new_messages[-1]
                         message_content = latest_message.get("content", "")
+                        
+                        # 마지막 처리한 메시지 해시 업데이트
+                        latest_msg_content = latest_message.get("content", "")
+                        latest_msg_sender = latest_message.get("sender", "")
+                        latest_msg_timestamp = latest_message.get("timestamp")
+                        latest_hash_str = f"{latest_msg_sender}|{latest_msg_content}|{latest_msg_timestamp}"
+                        self.last_processed_message_hash = hashlib.md5(latest_hash_str.encode('utf-8')).hexdigest()
                         
                         # 메시지 엔티티 생성
                         message = Message(
@@ -317,6 +366,29 @@ class BotController:
                             response = None
                         
                         if response:
+                            # 증분(부분 로그) 모드에서는 keyword 위치(rfind) 기반 중복 방지가 깨질 수 있음.
+                            # => "응답이 생성되면" 트리거 메시지 해시 기준으로 1회만 전송한다.
+                            if self.use_incremental_reading:
+                                trigger_hash = self.last_processed_message_hash
+                                if trigger_hash and self.last_sent_response_hash == trigger_hash:
+                                    print("[디버그] 이미 동일 트리거 메시지에 응답 전송함 (해시 동일) - 전송 스킵")
+                                else:
+                                    print("[디버그] (증분 모드) 응답 전송 시도")
+                                    try:
+                                        if self.gui_adapter.send_message(response):
+                                            print("응답 전송 완료")
+                                            self.last_sent_response_hash = trigger_hash
+                                            # 봇이 보낸 응답을 다시 처리하지 않도록
+                                            self.last_checked_text = current_chat
+                                        else:
+                                            print("[오류] 메시지 전송 실패")
+                                    except Exception as e:
+                                        print(f"[오류] 메시지 전송 오류: {type(e).__name__}: {e}")
+
+                                # 증분 모드에서는 아래 keyword 위치 비교 로직은 사용하지 않음
+                                self.last_checked_text = current_chat
+                                continue
+
                             # 새로운 키워드가 나타났는지 확인 (중복 응답 방지)
                             exchange_keywords = ["!달러", "!엔화", "!엔", "!유로", "!위안", "!파운드"]
                             summary_keywords = ["!요약", "!summary"]
@@ -326,9 +398,15 @@ class BotController:
                             
                             try:
                                 keyword = message.extract_keyword(all_keywords)
+                                print(f"[디버그] 추출된 키워드: {keyword}")
                             except Exception as e:
                                 print(f"[오류] 키워드 추출 오류: {type(e).__name__}: {e}")
                                 keyword = None
+                            
+                            # 키워드가 없어도 응답이 있으면 전송 (detected_keyword 사용)
+                            if not keyword and detected_keyword:
+                                keyword = detected_keyword
+                                print(f"[디버그] detected_keyword 사용: {keyword}")
                             
                             if keyword:
                                 try:
@@ -360,6 +438,17 @@ class BotController:
                                             print(f"[오류] 메시지 전송 오류: {type(e).__name__}: {e}")
                                 except Exception as e:
                                     print(f"[오류] 키워드 위치 확인 오류: {type(e).__name__}: {e}")
+                            else:
+                                # 키워드가 없지만 응답이 있으면 전송 (응답이 생성되었다는 것은 키워드가 있었다는 의미)
+                                print(f"[디버그] 키워드 없음, 하지만 응답이 있으므로 전송 시도")
+                                try:
+                                    if self.gui_adapter.send_message(response):
+                                        print(f"응답 전송 완료")
+                                        self.last_checked_text = current_chat
+                                    else:
+                                        print("[오류] 메시지 전송 실패")
+                                except Exception as e:
+                                    print(f"[오류] 메시지 전송 오류: {type(e).__name__}: {e}")
                         
                         self.last_checked_text = current_chat
                     except Exception as e:
